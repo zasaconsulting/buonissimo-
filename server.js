@@ -45,7 +45,7 @@ app.post('/api/genera-video-tavolo', async (req, res) => {
         // Generiamo il codice QR2 ad alta risoluzione in formato PNG (220px per un impatto centrale migliore)
         const linkFollower = `${req.protocol}://${req.get('host')}/riscatta?codice=${codice}`;
         await QRCode.toFile(qrImmagineTemporanea, linkFollower, {
-            width: 220,
+            width: 110,
             margin: 1
         });
 
@@ -54,7 +54,7 @@ app.post('/api/genera-video-tavolo', async (req, res) => {
             .input(qrImmagineTemporanea)
             .complexFilter([
                 // (W-w)/2 e (H-h)/2 calcolano il centro perfetto pixel-per-pixel su qualsiasi risoluzione nativa
-                '[0:v][1:v] overlay=(W-w)/2:(H-h)/2' 
+                '[0:v][1:v] overlay=(W-w)/2:(H-h)/2+200' 
             ])
             .videoCodec('libx264')
             .outputOptions([
