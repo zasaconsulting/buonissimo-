@@ -41,7 +41,6 @@
             currentStep: 0,
             selectedFormat: "video_pro", 
             fotoElaborataUrl: null,
-            videoRegistratoFile: null,
             videoBlobReale: null, 
             videoBlobUrl: null
         };
@@ -100,7 +99,7 @@
 
                 const formats = [
                     { id: "video_pro", label: "🎥 Video PRO", desc: "Video ufficiale pre-caricato" },
-                    { id: "video_live", label: "🤳 Registra Video", desc: "Crea un video live con la fotocamera" },
+                    { id: "video_live", label: "🤳 Registra Video Live", desc: "Crea e monta un video in tempo reale" },
                     { id: "foto", label: "📸 Scatta Foto", desc: "Fotografa il tuo piatto" }
                 ];
 
@@ -120,12 +119,11 @@
                 });
                 cardWrapper.appendChild(selectorContainer);
 
-                // Input dinamico per REGISTRAZIONE VIDEO LIVE
                 if (appState.selectedFormat === "video_live") {
                     const videoLabel = document.createElement("label");
                     videoLabel.htmlFor = "registra-video";
                     videoLabel.className = "w-full bg-amber-500 text-white font-bold py-3 px-4 rounded-xl shadow flex items-center justify-center cursor-pointer text-sm uppercase";
-                    videoLabel.innerText = appState.videoRegistratoFile ? "🎥 Registra un altro Video" : "🎥 Avvia Fotocamera Video";
+                    videoLabel.innerText = "🎥 Avvia Fotocamera Video";
                     
                     const videoInput = document.createElement("input");
                     videoInput.type = "file";
@@ -133,17 +131,15 @@
                     videoInput.accept = "video/*";
                     videoInput.capture = "environment";
                     videoInput.className = "hidden";
-                    videoInput.onchange = (e) => {
-                        if(e.target.files[0]) {
-                            appState.videoRegistratoFile = e.target.files[0];
-                            videoLabel.innerText = "✅ Video pronto per il montaggio";
+                    videoInput.onchange = function() {
+                        if (this.files && this.files[0]) {
+                            preparaEInviaVideo(this.files[0]);
                         }
                     };
                     cardWrapper.appendChild(videoLabel);
                     cardWrapper.appendChild(videoInput);
                 }
 
-                // Input dinamico per SCATTA FOTO
                 if (appState.selectedFormat === "foto") {
                     const photoLabel = document.createElement("label");
                     photoLabel.htmlFor = "scatta-foto";
@@ -216,14 +212,56 @@
                 }, 50);
             }
 
-            const actionBtn = document.createElement("button");
-            actionBtn.className = "w-full mt-4 bg-amber-500 hover:bg-amber-600 text-white font-bold py-4 rounded-2xl shadow-md uppercase tracking-wide text-sm transition-colors";
-            actionBtn.innerText = stepData.buttonText;
-            actionBtn.onclick = () => handleStepAction(stepData.id);
-            cardWrapper.appendChild(actionBtn);
+            if (stepData.type !== "finish" && !(stepData.type === "selector" && appState.selectedFormat === "video_live")) {
+                const actionBtn = document.createElement("button");
+                actionBtn.className = "w-full mt-4 bg-amber-500 hover:bg-amber-600 text-white font-bold py-4 rounded-2xl shadow-md uppercase tracking-wide text-sm transition-colors";
+                actionBtn.innerText = stepData.buttonText;
+                actionBtn.onclick = () => handleStepAction(stepData.id);
+                cardWrapper.appendChild(actionBtn);
+            }
 
             container.appendChild(cardWrapper);
             if (typeof lucide !== 'undefined') lucide.createIcons();
+        }
+
+        async function preparaEInviaVideo(fileIniziale) {
+            const container = document.getElementById("wizard-step");
+            container.innerHTML = `
+                <div class="bg-white rounded-3xl p-6 shadow-xl text-center space-y-4">
+                    <div class="w-12 h-12 border-4 border-amber-500 border-t-transparent rounded-full animate-spin mx-auto"></div>
+                    <h3 class="text-lg font-bold text-gray-800">Montaggio Video Live con QR...</h3>
+                    <p class="text-sm text-gray-400">FFmpeg sta elaborando la tua clip registrata. Attendi pochi istanti.</p>
+                </div>`;
+
+            try {
+                // Passo 1: Registra la sessione sul server tramite JSON pulito
+                await fetch(`${urlServer}/api/inizia-sessione`, {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({ codice: codiceQR2Univoco, tavolo: numeroTavolo, formato: "video_live" })
+                });
+
+                // Passo 2: Invia il file binario puro all'endpoint dedicato senza testi nel body
+                const formData = new FormData();
+                formData.append('video_utente', fileIniziale);
+
+                const response = await fetch(`${urlServer}/api/elabora-video-live?codice=${codiceQR2Univoco}`, {
+                    method: 'POST',
+                    body: formData
+                });
+
+                if(!response.ok) throw new Error("Errore Server");
+                
+                appState.videoBlobReale = await response.blob();
+                appState.videoBlobUrl = URL.createObjectURL(appState.videoBlobReale);
+                
+                appState.currentStep = 1; 
+                renderStep();
+            } catch (err) {
+                console.error(err);
+                alert("Errore durante l'elaborazione del video live.");
+                renderStep();
+            }
         }
 
         async function condividiInModalitaReel() {
@@ -243,7 +281,7 @@
                     await navigator.share({
                         files: [fileDaCondividere],
                         title: 'Buonissimo',
-                        text: 'Condividi come Reel a pieno schermo!'
+                        text: 'Condividi come Reel!'
                     });
                     appState.currentStep++;
                     renderStep();
@@ -277,7 +315,7 @@
 
                     const hiddenQR = document.createElement("div");
                     document.body.appendChild(hiddenQR);
-                    new QRCode(hiddenQR, { text: `${urlServer}/cassa.html?codice=${codiceQR2Univoco}`, width: 180, height: 180 });
+                    new QRCode(hiddenQR, { text: `${urlServer}/riscatta?codice=${codiceQR2Univoco}`, width: 180, height: 180 });
                     
                     setTimeout(() => {
                         ctx.drawImage(hiddenQR.querySelector('img'), 850, 60, 180, 180);
@@ -294,32 +332,20 @@
 
         async function handleStepAction(stepId) {
             if (stepId === "welcome") {
-                if (appState.selectedFormat === "video_live" && !appState.videoRegistratoFile) {
-                    alert("Per favore, registra prima il tuo video usando il pulsante apposito!");
-                    return;
-                }
-
-                if (appState.selectedFormat.startsWith("video")) {
+                if (appState.selectedFormat === "video_pro") {
                     const container = document.getElementById("wizard-step");
                     container.innerHTML = `
                         <div class="bg-white rounded-3xl p-6 shadow-xl text-center space-y-4">
                             <div class="w-12 h-12 border-4 border-amber-500 border-t-transparent rounded-full animate-spin mx-auto"></div>
-                            <h3 class="text-lg font-bold text-gray-800">Elaborazione Video con FFmpeg...</h3>
-                            <p class="text-sm text-gray-400">Inserimento del QR Code in corso. Attendi pochi istanti.</p>
+                            <h3 class="text-lg font-bold text-gray-800">Generazione Video con QR...</h3>
+                            <p class="text-sm text-gray-400">FFmpeg sta assemblando il codice. Attendi pochi istanti.</p>
                         </div>`;
 
                     try {
-                        const formData = new FormData();
-                        formData.append('codice', codiceQR2Univoco);
-                        formData.append('tavolo', numeroTavolo);
-                        
-                        if (appState.selectedFormat === "video_live") {
-                            formData.append('video_utente', appState.videoRegistratoFile);
-                        }
-
                         const response = await fetch(`${urlServer}/api/genera-video-tavolo`, {
                             method: 'POST',
-                            body: formData // Invia tramite multipart/form-data per supportare i file fisici
+                            headers: { 'Content-Type': 'application/json' },
+                            body: JSON.stringify({ codice: codiceQR2Univoco, tavolo: numeroTavolo })
                         });
                         
                         appState.videoBlobReale = await response.blob();
