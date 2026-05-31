@@ -41,6 +41,7 @@
             currentStep: 0,
             selectedFormat: "video", 
             fotoElaborataUrl: null,
+            videoBlobReale: null, // Memorizziamo il file binario puro per lo sharing nativo
             videoBlobUrl: null
         };
 
@@ -49,14 +50,14 @@
                 id: "welcome",
                 title: "Sblocca il tuo Premio!",
                 desc: `Ti diamo il benvenuto al Tavolo ${numeroTavolo}. Scegli come preferisci creare la tua storia di Instagram per ricevere lo Sconto di Cassa:`,
-                buttonText: "Avanti",
+                buttonText: "Genera il mio Contenuto",
                 type: "selector"
             },
             {
                 id: "preview_media",
                 title: "Il tuo contenuto è pronto!",
-                desc: "Salva gli elementi sul tuo smartphone e aprilo su Instagram per pubblicare la tua storia taggando il locale!",
-                buttonText: "Apri Instagram",
+                desc: "Clicca sul pulsante sotto per attivare la condivisione nativa del tuo iPhone e pubblicare la storia.",
+                buttonText: "Condividi e Procedi",
                 type: "preview"
             },
             {
@@ -97,7 +98,7 @@
                 selectorContainer.className = "grid grid-cols-2 gap-4 my-4";
 
                 const formats = [
-                    { id: "video", label: "🎥 Video PRO", desc: "Video ufficiale" },
+                    { id: "video", label: "🎥 Video PRO", desc: "Video ufficiale stampato" },
                     { id: "foto", label: "📸 Scatta Foto", desc: "Fotografa il piatto" }
                 ];
 
@@ -137,38 +138,22 @@
             }
 
             if (stepData.type === "preview") {
+                const previewBox = document.createElement("div");
+                previewBox.className = "relative rounded-2xl overflow-hidden aspect-[9/16] bg-black";
+
                 if (appState.selectedFormat === "video") {
-                    const previewBox = document.createElement("div");
-                    previewBox.className = "relative rounded-2xl overflow-hidden aspect-[9/16] bg-black";
-                    
                     const video = document.createElement("video");
                     video.src = appState.videoBlobUrl;
                     video.autoplay = true; video.loop = true; video.muted = true; video.playsInline = true;
                     video.className = "w-full h-full object-cover";
                     previewBox.appendChild(video);
-                    cardWrapper.appendChild(previewBox);
-
-                    // Pulsante RIPRISTINATO 1: Scarica Video Finita da FFmpeg
-                    const dlVideo = document.createElement("button");
-                    dlVideo.className = "w-full bg-slate-800 text-white font-bold py-3 rounded-xl shadow flex items-center justify-center text-sm";
-                    dlVideo.onclick = () => scaricaFileIos(appState.videoBlobUrl, `storia_${codiceQR2Univoco}.mp4`);
-                    dlVideo.innerText = "1. Salva Video Promo";
-                    cardWrapper.appendChild(dlVideo);
                 } else {
-                    const previewBox = document.createElement("div");
-                    previewBox.className = "relative rounded-2xl overflow-hidden aspect-[9/16] bg-black";
                     const img = document.createElement("img");
                     img.src = appState.fotoElaborataUrl;
                     img.className = "w-full h-full object-cover";
                     previewBox.appendChild(img);
-                    cardWrapper.appendChild(previewBox);
-
-                    const dlFoto = document.createElement("button");
-                    dlFoto.className = "w-full bg-emerald-600 text-white font-bold py-3 rounded-xl shadow flex items-center justify-center text-sm";
-                    dlFoto.onclick = () => scaricaFileIos(appState.fotoElaborataUrl, `storia_${codiceQR2Univoco}.jpg`);
-                    dlFoto.innerText = "📥 Salva Foto Finita";
-                    cardWrapper.appendChild(dlFoto);
                 }
+                cardWrapper.appendChild(previewBox);
             }
 
             if (stepData.type === "finish") {
@@ -194,25 +179,49 @@
                 }, 50);
             }
 
-            if (stepData.type !== "finish") {
-                const actionBtn = document.createElement("button");
-                actionBtn.className = "w-full mt-4 bg-amber-500 text-white font-bold py-4 rounded-2xl shadow-md uppercase tracking-wide text-sm";
-                actionBtn.innerText = stepData.buttonText;
-                actionBtn.onclick = () => handleStepAction(stepData.id);
-                cardWrapper.appendChild(actionBtn);
-            }
+            // Tasto unico inferiore per processare le azioni degli step
+            const actionBtn = document.createElement("button");
+            actionBtn.className = "w-full mt-4 bg-amber-500 text-white font-bold py-4 rounded-2xl shadow-md uppercase tracking-wide text-sm";
+            actionBtn.innerText = stepData.buttonText;
+            actionBtn.onclick = () => handleStepAction(stepData.id);
+            cardWrapper.appendChild(actionBtn);
 
             container.appendChild(cardWrapper);
             if (typeof lucide !== 'undefined') lucide.createIcons();
         }
 
-        function scaricaFileIos(url, nomeFile) {
-            const elementoAnchor = document.createElement('a');
-            elementoAnchor.href = url;
-            elementoAnchor.download = nomeFile;
-            document.body.appendChild(elementoAnchor);
-            elementoAnchor.click();
-            document.body.removeChild(elementoAnchor);
+        // Funzione per attivare il menu di condivisione di sistema di iOS / Chrome
+        async function condividiFileNativo() {
+            try {
+                let fileDaCondividere;
+
+                if (appState.selectedFormat === "video") {
+                    fileDaCondividere = new File([appState.videoBlobReale], `storia_${codiceQR2Univoco}.mp4`, { type: "video/mp4" });
+                } else {
+                    const res = await fetch(appState.fotoElaborataUrl);
+                    const blob = await res.blob();
+                    fileDaCondividere = new File([blob], `storia_${codiceQR2Univoco}.jpg`, { type: "image/jpeg" });
+                }
+
+                if (navigator.canShare && navigator.canShare({ files: [fileDaCondividere] })) {
+                    await navigator.share({
+                        files: [fileDaCondividere],
+                        title: 'Buonissimo Story',
+                        text: 'Condividi il video o salvalo sul telefono!'
+                    });
+                    
+                    // Avanza all'ultimo step solo dopo che l'utente ha interagito con il foglio iOS
+                    appState.currentStep++;
+                    renderStep();
+                } else {
+                    alert("Il tuo browser non supporta la condivisione diretta dei file. Prova a salvare tenendo premuto sul media.");
+                }
+            } catch (err) {
+                console.error("Errore condivisione:", err);
+                // Se l'utente annulla la condivisione, lo facciamo avanzare ugualmente per la demo
+                appState.currentStep++;
+                renderStep();
+            }
         }
 
         function elaboraFotoLive(event) {
@@ -268,9 +277,8 @@
                             body: JSON.stringify({ codice: codiceQR2Univoco, tavolo: numeroTavolo })
                         });
                         
-                        const videoBlob = await response.blob();
-                        const blobForzato = new Blob([videoBlob], { type: 'application/octet-stream' });
-                        appState.videoBlobUrl = URL.createObjectURL(blobForzato);
+                        appState.videoBlobReale = await response.blob();
+                        appState.videoBlobUrl = URL.createObjectURL(appState.videoBlobReale);
                     } catch (err) {
                         console.error(err);
                         alert("Errore durante l'elaborazione del video.");
@@ -284,6 +292,7 @@
             }
 
             if (stepId === "preview_media") {
+                // Sincronizza la sessione in cassa se l'utente ha scelto FOTO
                 if (appState.selectedFormat === "foto") {
                     await fetch(`${urlServer}/api/inizia-sessione`, {
                         method: 'POST',
@@ -291,8 +300,14 @@
                         body: JSON.stringify({ codice: codiceQR2Univoco, tavolo: numeroTavolo, formato: "foto" })
                     });
                 }
-                window.location.href = "instagram://camera";
-                setTimeout(() => { appState.currentStep++; renderStep(); }, 1200);
+                
+                // Lancia all'istante lo sharing di sistema dell'iPhone
+                condividiFileNativo();
+                return;
+            }
+            
+            if (stepId === "finish") {
+                alert("Grazie! Mostra lo schermo alla cassa.");
             }
         }
 
