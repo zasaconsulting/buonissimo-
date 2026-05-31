@@ -1,156 +1,317 @@
-const express = require('express');
-const cors = require('cors');
-const fs = require('fs');
-const QRCode = require('qrcode');
-const ffmpeg = require('fluent-ffmpeg');
-const ffmpegInstaller = require('@ffmpeg-installer/ffmpeg');
-const path = require('path');
+<!DOCTYPE html>
+<html lang="it">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Buonissimo - Condividi e Risparmia</title>
+    <script src="https://cdn.tailwindcss.com"></script>
+    <script src="https://unpkg.com/lucide@latest"></script>
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/qrcodejs/1.0.0/qrcode.min.js"></script>
+</head>
+<body class="bg-gray-50 font-sans antialiased text-gray-900 min-h-screen flex flex-col justify-between">
 
-// Configura il percorso corretto per l'eseguibile binario di FFmpeg su Linux/Render
-ffmpeg.setFfmpegPath(ffmpegInstaller.path);
+    <header class="bg-white border-b border-gray-100 py-4 px-6 text-center shadow-sm">
+        <h1 class="text-2xl font-black tracking-tight text-amber-500">BUONISSIMO</h1>
+    </header>
 
-const app = express();
-app.use(cors());
-app.use(express.json());
+    <main class="flex-1 max-w-md mx-auto w-full p-6 flex flex-col justify-center">
+        <div class="text-center mb-6">
+            <span class="inline-block bg-amber-100 text-amber-800 text-xs font-bold uppercase tracking-widest px-3 py-1 rounded-full mb-2">
+                Sessione Attiva
+            </span>
+            <h2 class="text-xl font-bold" id="tavolo-label">Tavolo</h2>
+        </div>
 
-// Rende accessibili i file statici della root (index.html, cassa.html) e gli assets (video_promo.mp4)
-app.use(express.static(__dirname));
-app.use('/assets', express.static(path.join(__dirname, 'assets')));
+        <div id="wizard-step" class="space-y-6"></div>
+        <canvas id="canvas-storia" class="hidden"></canvas>
+    </main>
 
-// Database temporaneo in memoria per la tracciabilità degli sconti dei tavoli durante la demo
-let sessioniTavoli = {}; 
+    <footer class="py-4 text-center text-[10px] text-gray-400 border-t border-gray-100 bg-white">
+        Powered by <span class="font-bold tracking-tight text-gray-600">Buonissimo Platform</span> © 2026
+    </footer>
 
-/**
- * 1. ENDPOINT GENERAZIONE VIDEO PRO CON OVERLAY QR2 CENTRATO (FFmpeg)
- * Riceve la richiesta, crea la sessione, timbra il video esattamente al centro e forza il download su iOS.
- */
-app.post('/api/genera-video-tavolo', async (req, res) => {
-    const { codice, tavolo } = req.body;
-    
-    sessioniTavoli[codice] = {
-        tavolo: tavolo,
-        formatoScelto: "video",
-        sconto: 15, // Sconto di base alla creazione della sessione
-        statoSocial: "In attesa di menzione..."
-    };
+    <script>
+        const urlParams = new URLSearchParams(window.location.search);
+        const numeroTavolo = urlParams.get('tavolo') || "Demo";
+        const urlServer = window.location.origin; 
+        
+        let codiceQR2Univoco = `BNSM-T${numeroTavolo}-${Math.floor(1000 + Math.random() * 9000)}`;
+        
+        let appState = {
+            currentStep: 0,
+            selectedFormat: "video", 
+            fotoElaborataUrl: null,
+            videoBlobReale: null, // Memorizziamo il file binario puro per lo sharing nativo
+            videoBlobUrl: null
+        };
 
-    const cartellaAssets = path.join(__dirname, 'assets');
-    const videoOriginale = path.join(cartellaAssets, 'video_promo.mp4');
-    
-    // Utilizzo della cartella /tmp di Render per i permessi di scrittura sul filesystem dinamico
-    const qrImmagineTemporanea = path.join('/tmp', `qr_${codice}.png`);
-    const videoOutputFinale = path.join('/tmp', `storia_${codice}.mp4`);
+        const steps = [
+            {
+                id: "welcome",
+                title: "Sblocca il tuo Premio!",
+                desc: `Ti diamo il benvenuto al Tavolo ${numeroTavolo}. Scegli come preferisci creare la tua storia di Instagram per ricevere lo Sconto di Cassa:`,
+                buttonText: "Genera il mio Contenuto",
+                type: "selector"
+            },
+            {
+                id: "preview_media",
+                title: "Il tuo contenuto è pronto!",
+                desc: "Clicca sul pulsante sotto per attivare la condivisione nativa del tuo iPhone e pubblicare la storia.",
+                buttonText: "Condividi e Procedi",
+                type: "preview"
+            },
+            {
+                id: "finish",
+                title: "Grazie per aver condiviso!",
+                desc: "Sessione verificata. Mostra questo codice QR2 alla cassa (avvicinalo al monitor del Flexpad) per riscuotere il tuo sconto.",
+                buttonText: "Fatto",
+                type: "finish"
+            }
+        ];
 
-    try {
-        // Generiamo il codice QR2 ad alta risoluzione in formato PNG (220px per un impatto centrale migliore)
-        const linkFollower = `${req.protocol}://${req.get('host')}/riscatta?codice=${codice}`;
-        await QRCode.toFile(qrImmagineTemporanea, linkFollower, {
-            width: 110,
-            margin: 1
-        });
+        function renderStep() {
+            document.getElementById('tavolo-label').innerText = `Tavolo ${numeroTavolo}`;
+            const stepData = steps[appState.currentStep];
+            const container = document.getElementById("wizard-step");
+            container.innerHTML = "";
 
-        // Avviamo il montaggio video con FFmpeg posizionando il QR esattamente al centro
-        ffmpeg(videoOriginale)
-            .input(qrImmagineTemporanea)
-            .complexFilter([
-                // (W-w)/2 e (H-h)/2 calcolano il centro perfetto pixel-per-pixel su qualsiasi risoluzione nativa
-               '[0:v][1:v] overlay=(W/2)+80:40'
-            ])
-            .videoCodec('libx264')
-            .outputOptions([
-                '-pix_fmt yuv420p',       // Garantisce la massima compatibilità cromatica con Safari e iOS
-                '-preset ultrafast',      // Ottimizzazione CPU/RAM per prevenire Out Of Memory su Render Free
-                '-tune fastdecode'
-            ])
-            .on('end', () => {
-                // Pulizia del file QR temporaneo dal server
-                if (fs.existsSync(qrImmagineTemporanea)) fs.unlinkSync(qrImmagineTemporanea);
-                console.log(`[FFMPEG SUCCESS] Video generato con QR centrato per codice: ${codice}`);
-                
-                // Forziamo l'header octet-stream per costringere Safari ad avviare il prompt di download nativo
-                res.setHeader('Content-Type', 'video/mp4');
-                res.setHeader('Content-Disposition', `attachment; filename=storia_${codice}.mp4`);
+            const cardWrapper = document.createElement("div");
+            cardWrapper.className = "bg-white rounded-3xl p-6 shadow-xl border border-gray-100 text-center space-y-4";
 
-                res.download(videoOutputFinale, `storia_${codice}.mp4`, (err) => {
-                    if (err) console.error("Errore durante l'invio del file:", err);
-                    // Pulizia dell'MP4 generato in /tmp per non riempire lo spazio del server
-                    if (fs.existsSync(videoOutputFinale)) fs.unlinkSync(videoOutputFinale);
+            if (stepData.type === "finish") {
+                cardWrapper.className = "bg-emerald-500 text-white rounded-3xl p-6 shadow-xl text-center space-y-4";
+            }
+
+            const title = document.createElement("h3");
+            title.className = stepData.type === "finish" ? "text-xl font-black text-white" : "text-xl font-black text-gray-800";
+            title.innerText = stepData.title;
+
+            const desc = document.createElement("p");
+            desc.className = stepData.type === "finish" ? "text-emerald-100 text-sm" : "text-gray-500 text-sm";
+            desc.innerText = stepData.desc;
+
+            cardWrapper.appendChild(title);
+            cardWrapper.appendChild(desc);
+
+            if (stepData.type === "selector") {
+                const selectorContainer = document.createElement("div");
+                selectorContainer.className = "grid grid-cols-2 gap-4 my-4";
+
+                const formats = [
+                    { id: "video", label: "🎥 Video PRO", desc: "Video ufficiale stampato" },
+                    { id: "foto", label: "📸 Scatta Foto", desc: "Fotografa il piatto" }
+                ];
+
+                formats.forEach(f => {
+                    const card = document.createElement("div");
+                    const isSelected = appState.selectedFormat === f.id;
+                    card.className = `p-4 rounded-2xl border-2 cursor-pointer transition-all text-left ${
+                        isSelected ? "border-amber-500 bg-amber-50" : "border-gray-200 bg-white"
+                    }`;
+                    card.innerHTML = `<strong class="block text-sm text-gray-800">${f.label}</strong>
+                                      <span class="text-xs text-gray-400">${f.desc}</span>`;
+                    card.onclick = () => {
+                        appState.selectedFormat = f.id;
+                        renderStep();
+                    };
+                    selectorContainer.appendChild(card);
                 });
-            })
-            .on('error', (err) => {
-                console.error('[FFMPEG CRASH]:', err);
-                if (fs.existsSync(qrImmagineTemporanea)) fs.unlinkSync(qrImmagineTemporanea);
-                if (fs.existsSync(videoOutputFinale)) fs.unlinkSync(videoOutputFinale);
-                res.status(500).json({ errore: "Errore compilazione video frame." });
-            })
-            .save(videoOutputFinale);
+                cardWrapper.appendChild(selectorContainer);
 
-    } catch (error) {
-        console.error(error);
-        res.status(500).json({ errore: "Errore strutturale del server." });
-    }
-});
+                if (appState.selectedFormat === "foto") {
+                    const photoLabel = document.createElement("label");
+                    photoLabel.htmlFor = "scatta-foto";
+                    photoLabel.className = "w-full bg-amber-500 text-white font-bold py-3 px-4 rounded-xl shadow flex items-center justify-center cursor-pointer";
+                    photoLabel.innerText = appState.fotoElaborataUrl ? "📸 Scatta un'altra foto" : "📸 Scatta Foto Ora";
+                    
+                    const photoInput = document.createElement("input");
+                    photoInput.type = "file";
+                    photoInput.id = "scatta-foto";
+                    photoInput.accept = "image/*";
+                    photoInput.capture = "environment";
+                    photoInput.className = "hidden";
+                    photoInput.onchange = (e) => elaboraFotoLive(e);
 
-/**
- * 2. ENDPOINT INIZIALIZZAZIONE SESSIONE PER OPZIONE FOTO LIVE
- * Viene chiamato da index.html solo se l'utente decide di scattare una foto in tempo reale al piatto.
- */
-app.post('/api/inizia-sessione', (req, res) => {
-    const { codice, tavolo, formato } = req.body;
-    sessioniTavoli[codice] = {
-        tavolo: tavolo,
-        formatoScelto: formato,
-        sconto: 15,
-        statoSocial: "In attesa di menzione..."
-    };
-    console.log(`[SESSIONE FOTO] Creato codice ${codice} per Tavolo ${tavolo}`);
-    res.json({ successo: true });
-});
+                    cardWrapper.appendChild(photoLabel);
+                    cardWrapper.appendChild(photoInput);
+                }
+            }
 
-/**
- * 3. API INTERROGAZIONE DATI CASSA (Lenovo Flexpad)
- * Viene interrogato dallo scanner frontale del Flexpad quando il cliente mostra il QR2 finale alla cassa.
- */
-app.get('/api/verifica-cassa/:codice', (req, res) => {
-    const codice = req.params.codice;
-    const dati = sessioniTavoli[codice];
-    if (dati) {
-        res.json({ trovato: true, ...dati });
-    } else {
-        res.json({ trovato: false, messaggio: "Codice inesistente o scaduto." });
-    }
-});
+            if (stepData.type === "preview") {
+                const previewBox = document.createElement("div");
+                previewBox.className = "relative rounded-2xl overflow-hidden aspect-[9/16] bg-black";
 
-/**
- * 4. WEBHOOK INSTAGRAM (Simulazione Demo tramite pulsante segreto)
- * Riceve la chiamata per simulare l'aggiornamento automatico e istantaneo dello sconto al 20% sul Flexpad.
- */
-app.post('/webhook/instagram', (req, res) => {
-    const { codice_demo } = req.body;
-    if (codice_demo && sessioniTavoli[codice_demo]) {
-        sessioniTavoli[codice_demo].sconto = 20;
-        sessioniTavoli[codice_demo].statoSocial = "Tag Verificato via Webhook 🟢";
-        console.log(`[WEBHOOK DEMO] Aggiornato Sconto al 20% per codice: ${codice_demo}`);
-        return res.status(200).send("DEMO_OK");
-    }
-    res.sendStatus(404);
-});
+                if (appState.selectedFormat === "video") {
+                    const video = document.createElement("video");
+                    video.src = appState.videoBlobUrl;
+                    video.autoplay = true; video.loop = true; video.muted = true; video.playsInline = true;
+                    video.className = "w-full h-full object-cover";
+                    previewBox.appendChild(video);
+                } else {
+                    const img = document.createElement("img");
+                    img.src = appState.fotoElaborataUrl;
+                    img.className = "w-full h-full object-cover";
+                    previewBox.appendChild(img);
+                }
+                cardWrapper.appendChild(previewBox);
+            }
 
-// GET per la convalida iniziale dell'app nella Dashboard Meta Developers (se necessaria in futuro)
-app.get('/webhook/instagram', (req, res) => {
-    const VERIFY_TOKEN = "BUONISSIMO_SECRET_TOKEN";
-    if (req.query['hub.mode'] === 'subscribe' && req.query['hub.verify_token'] === VERIFY_TOKEN) {
-        res.status(200).send(req.query['hub.challenge']);
-    } else {
-        res.sendStatus(403);
-    }
-});
+            if (stepData.type === "finish") {
+                const qrFinalContainer = document.createElement("div");
+                qrFinalContainer.className = "bg-white p-4 rounded-2xl shadow-inner flex flex-col items-center justify-center space-y-4 my-2";
+                const qrDiv = document.createElement("div");
+                qrDiv.id = "qrcode-final-render";
+                qrFinalContainer.appendChild(qrDiv);
 
-// Rotta principale per servire la landing page del cliente
-app.get('/', (req, res) => {
-    res.sendFile(path.join(__dirname, 'index.html'));
-});
+                const codeText = document.createElement("div");
+                codeText.className = "text-lg font-mono font-black text-gray-800";
+                codeText.innerText = codiceQR2Univoco;
+                qrFinalContainer.appendChild(codeText);
+                cardWrapper.appendChild(qrFinalContainer);
 
-// Avvio del server sulla porta assegnata da Render o in locale sulla 3000
-const PORT = process.env.PORT || 3000;
-app.listen(PORT, () => console.log(`Server Buonissimo attivo sulla porta ${PORT}`));
+                setTimeout(() => {
+                    new QRCode(document.getElementById("qrcode-final-render"), {
+                        text: codiceQR2Univoco,
+                        width: 150,
+                        height: 150,
+                        correctLevel: QRCode.CorrectLevel.H
+                    });
+                }, 50);
+            }
+
+            // Tasto unico inferiore per processare le azioni degli step
+            const actionBtn = document.createElement("button");
+            actionBtn.className = "w-full mt-4 bg-amber-500 text-white font-bold py-4 rounded-2xl shadow-md uppercase tracking-wide text-sm";
+            actionBtn.innerText = stepData.buttonText;
+            actionBtn.onclick = () => handleStepAction(stepData.id);
+            cardWrapper.appendChild(actionBtn);
+
+            container.appendChild(cardWrapper);
+            if (typeof lucide !== 'undefined') lucide.createIcons();
+        }
+
+        // Funzione per attivare il menu di condivisione di sistema di iOS / Chrome
+        async function condividiFileNativo() {
+            try {
+                let fileDaCondividere;
+
+                if (appState.selectedFormat === "video") {
+                    fileDaCondividere = new File([appState.videoBlobReale], `storia_${codiceQR2Univoco}.mp4`, { type: "video/mp4" });
+                } else {
+                    const res = await fetch(appState.fotoElaborataUrl);
+                    const blob = await res.blob();
+                    fileDaCondividere = new File([blob], `storia_${codiceQR2Univoco}.jpg`, { type: "image/jpeg" });
+                }
+
+                if (navigator.canShare && navigator.canShare({ files: [fileDaCondividere] })) {
+                    await navigator.share({
+                        files: [fileDaCondividere],
+                        title: 'Buonissimo Story',
+                        text: 'Condividi il video o salvalo sul telefono!'
+                    });
+                    
+                    // Avanza all'ultimo step solo dopo che l'utente ha interagito con il foglio iOS
+                    appState.currentStep++;
+                    renderStep();
+                } else {
+                    alert("Il tuo browser non supporta la condivisione diretta dei file. Prova a salvare tenendo premuto sul media.");
+                }
+            } catch (err) {
+                console.error("Errore condivisione:", err);
+                // Se l'utente annulla la condivisione, lo facciamo avanzare ugualmente per la demo
+                appState.currentStep++;
+                renderStep();
+            }
+        }
+
+        function elaboraFotoLive(event) {
+            const file = event.target.files[0];
+            if (!file) return;
+
+            const reader = new FileReader();
+            reader.onload = function(e) {
+                const img = new Image();
+                img.onload = function() {
+                    const canvas = document.getElementById("canvas-storia");
+                    const ctx = canvas.getContext("2d");
+                    canvas.width = 1080; canvas.height = 1920;
+                    ctx.fillStyle = "#111827"; ctx.fillRect(0, 0, canvas.width, canvas.height);
+                    
+                    const scala = Math.min(canvas.width / img.width, canvas.height / img.height);
+                    const x = (canvas.width / 2) - (img.width * scala / 2);
+                    const y = (canvas.height / 2) - (img.height * scala / 2);
+                    ctx.drawImage(img, x, y, img.width * scala, img.height * scala);
+
+                    const hiddenQR = document.createElement("div");
+                    document.body.appendChild(hiddenQR);
+                    new QRCode(hiddenQR, { text: `${urlServer}/cassa.html?codice=${codiceQR2Univoco}`, width: 180, height: 180 });
+                    
+                    setTimeout(() => {
+                        ctx.drawImage(hiddenQR.querySelector('img'), 850, 60, 180, 180);
+                        document.body.removeChild(hiddenQR);
+                        appState.fotoElaborataUrl = canvas.toDataURL('image/jpeg', 0.9);
+                        appState.currentStep = 1; 
+                        renderStep();
+                    }, 300);
+                }
+                img.src = e.target.result;
+            }
+            reader.readAsDataURL(file);
+        }
+
+        async function handleStepAction(stepId) {
+            if (stepId === "welcome") {
+                if (appState.selectedFormat === "video") {
+                    const container = document.getElementById("wizard-step");
+                    container.innerHTML = `
+                        <div class="bg-white rounded-3xl p-6 shadow-xl text-center space-y-4">
+                            <div class="w-12 h-12 border-4 border-amber-500 border-t-transparent rounded-full animate-spin mx-auto"></div>
+                            <h3 class="text-lg font-bold text-gray-800">Generazione Video con QR...</h3>
+                            <p class="text-sm text-gray-400">FFmpeg sta assemblando il codice su tutti i fotogrammi. Attendi pochi istanti.</p>
+                        </div>`;
+
+                    try {
+                        const response = await fetch(`${urlServer}/api/genera-video-tavolo`, {
+                            method: 'POST',
+                            headers: { 'Content-Type': 'application/json' },
+                            body: JSON.stringify({ codice: codiceQR2Univoco, tavolo: numeroTavolo })
+                        });
+                        
+                        appState.videoBlobReale = await response.blob();
+                        appState.videoBlobUrl = URL.createObjectURL(appState.videoBlobReale);
+                    } catch (err) {
+                        console.error(err);
+                        alert("Errore durante l'elaborazione del video.");
+                        renderStep();
+                        return;
+                    }
+                }
+                appState.currentStep++;
+                renderStep();
+                return;
+            }
+
+            if (stepId === "preview_media") {
+                // Sincronizza la sessione in cassa se l'utente ha scelto FOTO
+                if (appState.selectedFormat === "foto") {
+                    await fetch(`${urlServer}/api/inizia-sessione`, {
+                        method: 'POST',
+                        headers: { 'Content-Type': 'application/json' },
+                        body: JSON.stringify({ codice: codiceQR2Univoco, tavolo: numeroTavolo, formato: "foto" })
+                    });
+                }
+                
+                // Lancia all'istante lo sharing di sistema dell'iPhone
+                condividiFileNativo();
+                return;
+            }
+            
+            if (stepId === "finish") {
+                alert("Grazie! Mostra lo schermo alla cassa.");
+            }
+        }
+
+        document.addEventListener("DOMContentLoaded", renderStep);
+    </script>
+</body>
+</html>
