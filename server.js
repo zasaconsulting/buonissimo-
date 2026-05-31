@@ -60,7 +60,7 @@ app.post('/api/genera-video-tavolo', async (req, res) => {
                 '-pix_fmt yuv420p',         // Massima compatibilità nativa con Safari e iOS
                 '-preset ultrafast',        // Evita Out of Memory sul piano Free di Render
                 '-tune fastdecode',
-                '-map_metadata -1'          // Elimina TUTTI i metadati corrotti o di rotazione del file sorgente
+                '-aspect 9:16'          // Elimina TUTTI i metadati corrotti o di rotazione del file sorgente
             ])
             .on('end', () => {
                 if (fs.existsSync(qrImmagineTemporanea)) fs.unlinkSync(qrImmagineTemporanea);
