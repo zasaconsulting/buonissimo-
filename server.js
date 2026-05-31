@@ -53,7 +53,7 @@ app.post('/api/genera-video-tavolo', async (req, res) => {
             .input(qrImmagineTemporanea)
             .complexFilter([
                 // (W/2)+160 sposta a destra nell'angolo del video utile, 60 lo tiene alto eludendo le bande
-                '[0:v][1:v] overlay=(W/2)+160:60' 
+                '[0:v][1:v] overlay=(W/2)+80:60' 
             ])
             .videoCodec('libx264')
             .outputOptions([
