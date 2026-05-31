@@ -39,9 +39,10 @@
         
         let appState = {
             currentStep: 0,
-            selectedFormat: "video", 
+            selectedFormat: "video_pro", 
             fotoElaborataUrl: null,
-            videoBlobReale: null, // Memorizziamo il file binario puro per lo sharing nativo
+            videoRegistratoFile: null,
+            videoBlobReale: null, 
             videoBlobUrl: null
         };
 
@@ -49,15 +50,15 @@
             {
                 id: "welcome",
                 title: "Sblocca il tuo Premio!",
-                desc: `Ti diamo il benvenuto al Tavolo ${numeroTavolo}. Scegli come preferisci creare la tua storia di Instagram per ricevere lo Sconto di Cassa:`,
+                desc: `Ti diamo il benvenuto al Tavolo ${numeroTavolo}. Scegli il formato per creare il tuo contenuto ed ottenere lo Sconto di Cassa:`,
                 buttonText: "Genera il mio Contenuto",
                 type: "selector"
             },
             {
                 id: "preview_media",
-                title: "Il tuo contenuto è pronto!",
-                desc: "Clicca sul pulsante sotto per attivare la condivisione nativa del tuo iPhone e pubblicare la storia.",
-                buttonText: "Condividi e Procedi",
+                title: "Il tuo video è pronto!",
+                desc: "Clicca sotto per avviare la condivisione. Per visualizzarlo a pieno schermo senza bande nere, seleziona 'REEL' nel menu di Instagram!",
+                buttonText: "🚀 Condividi come REEL",
                 type: "preview"
             },
             {
@@ -95,11 +96,12 @@
 
             if (stepData.type === "selector") {
                 const selectorContainer = document.createElement("div");
-                selectorContainer.className = "grid grid-cols-2 gap-4 my-4";
+                selectorContainer.className = "grid grid-cols-1 gap-3 my-4";
 
                 const formats = [
-                    { id: "video", label: "🎥 Video PRO", desc: "Video ufficiale stampato" },
-                    { id: "foto", label: "📸 Scatta Foto", desc: "Fotografa il piatto" }
+                    { id: "video_pro", label: "🎥 Video PRO", desc: "Video ufficiale pre-caricato" },
+                    { id: "video_live", label: "🤳 Registra Video", desc: "Crea un video live con la fotocamera" },
+                    { id: "foto", label: "📸 Scatta Foto", desc: "Fotografa il tuo piatto" }
                 ];
 
                 formats.forEach(f => {
@@ -118,10 +120,34 @@
                 });
                 cardWrapper.appendChild(selectorContainer);
 
+                // Input dinamico per REGISTRAZIONE VIDEO LIVE
+                if (appState.selectedFormat === "video_live") {
+                    const videoLabel = document.createElement("label");
+                    videoLabel.htmlFor = "registra-video";
+                    videoLabel.className = "w-full bg-amber-500 text-white font-bold py-3 px-4 rounded-xl shadow flex items-center justify-center cursor-pointer text-sm uppercase";
+                    videoLabel.innerText = appState.videoRegistratoFile ? "🎥 Registra un altro Video" : "🎥 Avvia Fotocamera Video";
+                    
+                    const videoInput = document.createElement("input");
+                    videoInput.type = "file";
+                    videoInput.id = "registra-video";
+                    videoInput.accept = "video/*";
+                    videoInput.capture = "environment";
+                    videoInput.className = "hidden";
+                    videoInput.onchange = (e) => {
+                        if(e.target.files[0]) {
+                            appState.videoRegistratoFile = e.target.files[0];
+                            videoLabel.innerText = "✅ Video pronto per il montaggio";
+                        }
+                    };
+                    cardWrapper.appendChild(videoLabel);
+                    cardWrapper.appendChild(videoInput);
+                }
+
+                // Input dinamico per SCATTA FOTO
                 if (appState.selectedFormat === "foto") {
                     const photoLabel = document.createElement("label");
                     photoLabel.htmlFor = "scatta-foto";
-                    photoLabel.className = "w-full bg-amber-500 text-white font-bold py-3 px-4 rounded-xl shadow flex items-center justify-center cursor-pointer";
+                    photoLabel.className = "w-full bg-amber-500 text-white font-bold py-3 px-4 rounded-xl shadow flex items-center justify-center cursor-pointer text-sm uppercase";
                     photoLabel.innerText = appState.fotoElaborataUrl ? "📸 Scatta un'altra foto" : "📸 Scatta Foto Ora";
                     
                     const photoInput = document.createElement("input");
@@ -141,7 +167,7 @@
                 const previewBox = document.createElement("div");
                 previewBox.className = "relative rounded-2xl overflow-hidden aspect-[9/16] bg-black";
 
-                if (appState.selectedFormat === "video") {
+                if (appState.selectedFormat.startsWith("video")) {
                     const video = document.createElement("video");
                     video.src = appState.videoBlobUrl;
                     video.autoplay = true; video.loop = true; video.muted = true; video.playsInline = true;
@@ -154,11 +180,22 @@
                     previewBox.appendChild(img);
                 }
                 cardWrapper.appendChild(previewBox);
+
+                if (appState.selectedFormat.startsWith("video")) {
+                    const suggerimentoBox = document.createElement("div");
+                    suggerimentoBox.className = "text-left text-xs bg-amber-50 text-amber-900 border border-amber-200 rounded-xl p-3 space-y-1 font-medium";
+                    suggerimentoBox.innerHTML = `
+                        <span class="font-bold text-amber-700 block text-center uppercase tracking-wider mb-1">💡 Regola per la Demo</span>
+                        <p>1. Clicca il pulsante arancione sotto.</p>
+                        <p>2. Nel menu di Instagram scegli <strong class="bg-amber-200 px-1 rounded text-black">🎬 REEL</strong> per visualizzarlo a pieno schermo nativo.</p>
+                    `;
+                    cardWrapper.appendChild(suggerimentoBox);
+                }
             }
 
             if (stepData.type === "finish") {
                 const qrFinalContainer = document.createElement("div");
-                qrFinalContainer.className = "bg-white p-4 rounded-2xl shadow-inner flex flex-col items-center justify-center space-y-4 my-2";
+                qrFinalContainer.className = "bg-white p-4 rounded-2xl shadow-inner border border-gray-100 flex flex-col items-center justify-center space-y-4 my-2";
                 const qrDiv = document.createElement("div");
                 qrDiv.id = "qrcode-final-render";
                 qrFinalContainer.appendChild(qrDiv);
@@ -179,9 +216,8 @@
                 }, 50);
             }
 
-            // Tasto unico inferiore per processare le azioni degli step
             const actionBtn = document.createElement("button");
-            actionBtn.className = "w-full mt-4 bg-amber-500 text-white font-bold py-4 rounded-2xl shadow-md uppercase tracking-wide text-sm";
+            actionBtn.className = "w-full mt-4 bg-amber-500 hover:bg-amber-600 text-white font-bold py-4 rounded-2xl shadow-md uppercase tracking-wide text-sm transition-colors";
             actionBtn.innerText = stepData.buttonText;
             actionBtn.onclick = () => handleStepAction(stepData.id);
             cardWrapper.appendChild(actionBtn);
@@ -190,13 +226,13 @@
             if (typeof lucide !== 'undefined') lucide.createIcons();
         }
 
-        // Funzione per attivare il menu di condivisione di sistema di iOS / Chrome
-        async function condividiFileNativo() {
+        async function condividiInModalitaReel() {
             try {
                 let fileDaCondividere;
 
-                if (appState.selectedFormat === "video") {
-                    fileDaCondividere = new File([appState.videoBlobReale], `storia_${codiceQR2Univoco}.mp4`, { type: "video/mp4" });
+                if (appState.selectedFormat.startsWith("video")) {
+                    const videoBlobPulito = new Blob([appState.videoBlobReale], { type: 'video/mp4' });
+                    fileDaCondividere = new File([videoBlobPulito], `storia_${codiceQR2Univoco}.mp4`, { type: "video/mp4" });
                 } else {
                     const res = await fetch(appState.fotoElaborataUrl);
                     const blob = await res.blob();
@@ -206,19 +242,16 @@
                 if (navigator.canShare && navigator.canShare({ files: [fileDaCondividere] })) {
                     await navigator.share({
                         files: [fileDaCondividere],
-                        title: 'Buonissimo Story',
-                        text: 'Condividi il video o salvalo sul telefono!'
+                        title: 'Buonissimo',
+                        text: 'Condividi come Reel a pieno schermo!'
                     });
-                    
-                    // Avanza all'ultimo step solo dopo che l'utente ha interagito con il foglio iOS
                     appState.currentStep++;
                     renderStep();
                 } else {
-                    alert("Il tuo browser non supporta la condivisione diretta dei file. Prova a salvare tenendo premuto sul media.");
+                    alert("Condivisione non supportata.");
                 }
             } catch (err) {
-                console.error("Errore condivisione:", err);
-                // Se l'utente annulla la condivisione, lo facciamo avanzare ugualmente per la demo
+                console.error(err);
                 appState.currentStep++;
                 renderStep();
             }
@@ -261,20 +294,32 @@
 
         async function handleStepAction(stepId) {
             if (stepId === "welcome") {
-                if (appState.selectedFormat === "video") {
+                if (appState.selectedFormat === "video_live" && !appState.videoRegistratoFile) {
+                    alert("Per favore, registra prima il tuo video usando il pulsante apposito!");
+                    return;
+                }
+
+                if (appState.selectedFormat.startsWith("video")) {
                     const container = document.getElementById("wizard-step");
                     container.innerHTML = `
                         <div class="bg-white rounded-3xl p-6 shadow-xl text-center space-y-4">
                             <div class="w-12 h-12 border-4 border-amber-500 border-t-transparent rounded-full animate-spin mx-auto"></div>
-                            <h3 class="text-lg font-bold text-gray-800">Generazione Video con QR...</h3>
-                            <p class="text-sm text-gray-400">FFmpeg sta assemblando il codice su tutti i fotogrammi. Attendi pochi istanti.</p>
+                            <h3 class="text-lg font-bold text-gray-800">Elaborazione Video con FFmpeg...</h3>
+                            <p class="text-sm text-gray-400">Inserimento del QR Code in corso. Attendi pochi istanti.</p>
                         </div>`;
 
                     try {
+                        const formData = new FormData();
+                        formData.append('codice', codiceQR2Univoco);
+                        formData.append('tavolo', numeroTavolo);
+                        
+                        if (appState.selectedFormat === "video_live") {
+                            formData.append('video_utente', appState.videoRegistratoFile);
+                        }
+
                         const response = await fetch(`${urlServer}/api/genera-video-tavolo`, {
                             method: 'POST',
-                            headers: { 'Content-Type': 'application/json' },
-                            body: JSON.stringify({ codice: codiceQR2Univoco, tavolo: numeroTavolo })
+                            body: formData // Invia tramite multipart/form-data per supportare i file fisici
                         });
                         
                         appState.videoBlobReale = await response.blob();
@@ -292,7 +337,6 @@
             }
 
             if (stepId === "preview_media") {
-                // Sincronizza la sessione in cassa se l'utente ha scelto FOTO
                 if (appState.selectedFormat === "foto") {
                     await fetch(`${urlServer}/api/inizia-sessione`, {
                         method: 'POST',
@@ -300,14 +344,8 @@
                         body: JSON.stringify({ codice: codiceQR2Univoco, tavolo: numeroTavolo, formato: "foto" })
                     });
                 }
-                
-                // Lancia all'istante lo sharing di sistema dell'iPhone
-                condividiFileNativo();
+                condividiInModalitaReel();
                 return;
-            }
-            
-            if (stepId === "finish") {
-                alert("Grazie! Mostra lo schermo alla cassa.");
             }
         }
 
