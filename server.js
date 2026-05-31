@@ -54,7 +54,7 @@ app.post('/api/genera-video-tavolo', async (req, res) => {
             .input(qrImmagineTemporanea)
             .complexFilter([
                 // (W-w)/2 e (H-h)/2 calcolano il centro perfetto pixel-per-pixel su qualsiasi risoluzione nativa
-               '[0:v][1:v] overlay=(W/2)+80:60'
+               '[0:v][1:v] overlay=(W/2)+80:40'
             ])
             .videoCodec('libx264')
             .outputOptions([
