@@ -7,14 +7,14 @@ const ffmpegInstaller = require('@ffmpeg-installer/ffmpeg');
 const path = require('path');
 const multer = require('multer');
 
-// Configura multer per salvare temporaneamente i video registrati dai clienti in /tmp
+// Salva i file nella cartella temporanea del sistema operativo
 const upload = multer({ dest: '/tmp/' });
 
 ffmpeg.setFfmpegPath(ffmpegInstaller.path);
 
 const app = express();
 app.use(cors());
-app.use(express.json());
+app.use(express.json()); // Gestisce solo i JSON puliti
 
 app.use(express.static(__dirname));
 app.use('/assets', express.static(path.join(__dirname, 'assets')));
@@ -22,82 +22,102 @@ app.use('/assets', express.static(path.join(__dirname, 'assets')));
 let sessioniTavoli = {}; 
 
 /**
- * 1. ENDPOINT UNICO GENERAZIONE VIDEO (PRO o REGISTRATO LIVE)
+ * 1. ENDPOINT GENERAZIONE VIDEO PROMOZIONALE STANDARD
  */
-app.post('/api/genera-video-tavolo', upload.single('video_utente'), async (req, res) => {
-    // Gestione dati sia da JSON classico che da FormData (stringhe)
-    const codice = req.body.codice;
-    const tavolo = req.body.tavolo;
+app.post('/api/genera-video-tavolo', async (req, res) => {
+    const { codice, tavolo } = req.body;
     
     sessioniTavoli[codice] = {
         tavolo: tavolo,
-        formatoScelto: req.file ? "video_live" : "video_pro",
+        formatoScelto: "video_pro",
         sconto: 15,
         statoSocial: "In attesa di menzione..."
     };
 
-    const cartellaAssets = path.join(__dirname, 'assets');
-    
-    // SE l'utente ha registrato un video usa quello, ALTRIMENTI usa il video_promo.mp4 di base
-    const videoOriginale = req.file ? req.file.path : path.join(cartellaAssets, 'video_promo.mp4');
-    
+    const videoOriginale = path.join(__dirname, 'assets', 'video_promo.mp4');
     const qrImmagineTemporanea = path.join('/tmp', `qr_${codice}.png`);
     const videoOutputFinale = path.join('/tmp', `storia_${codice}.mp4`);
 
     try {
         const linkFollower = `${req.protocol}://${req.get('host')}/riscatta?codice=${codice}`;
-        
-        await QRCode.toFile(qrImmagineTemporanea, linkFollower, {
-            width: 110,
-            margin: 1
-        });
+        await QRCode.toFile(qrImmagineTemporanea, linkFollower, { width: 110, margin: 1 });
 
-        // Applichiamo il filtro geometrico per l'angolo in alto a destra
         ffmpeg(videoOriginale)
             .input(qrImmagineTemporanea)
-            .complexFilter([
-                '[0:v][1:v] overlay=(W/2)+160:60' 
-            ])
+            .complexFilter(['[0:v][1:v] overlay=(W/2)+160:60'])
             .videoCodec('libx264')
-            .outputOptions([
-                '-pix_fmt yuv420p',       
-                '-preset ultrafast',      
-                '-tune fastdecode',
-                '-map_metadata -1'
-            ])
+            .outputOptions(['-pix_fmt yuv420p', '-preset ultrafast', '-tune fastdecode', '-map_metadata -1'])
             .on('end', () => {
-                // Pulizia file temporanei
                 if (fs.existsSync(qrImmagineTemporanea)) fs.unlinkSync(qrImmagineTemporanea);
-                if (req.file && fs.existsSync(videoOriginale)) fs.unlinkSync(videoOriginale);
-                
-                console.log(`[FFMPEG SUCCESS] Video elaborato con QR per codice: ${codice}`);
-                
-                res.setHeader('Content-Type', 'video/mp4');
-                res.setHeader('Content-Disposition', `attachment; filename=storia_${codice}.mp4`);
-
                 res.download(videoOutputFinale, `storia_${codice}.mp4`, (err) => {
-                    if (err) console.error("Errore invio file:", err);
                     if (fs.existsSync(videoOutputFinale)) fs.unlinkSync(videoOutputFinale);
                 });
             })
             .on('error', (err) => {
-                console.error('[FFMPEG CRASH]:', err);
+                console.error('[FFMPEG ERROR]:', err);
                 if (fs.existsSync(qrImmagineTemporanea)) fs.unlinkSync(qrImmagineTemporanea);
-                if (req.file && fs.existsSync(videoOriginale)) fs.unlinkSync(videoOriginale);
                 if (fs.existsSync(videoOutputFinale)) fs.unlinkSync(videoOutputFinale);
-                res.status(500).json({ errore: "Errore compilazione video." });
+                res.status(500).send("Errore FFmpeg");
             })
             .save(videoOutputFinale);
-
     } catch (error) {
-        console.error(error);
-        if (req.file && fs.existsSync(videoOriginale)) fs.unlinkSync(videoOriginale);
-        res.status(500).json({ errore: "Errore strutturale del server." });
+        res.status(500).send("Errore Server");
     }
 });
 
 /**
- * 2. ENDPOINT INIZIALIZZAZIONE SESSIONE PER OPZIONE FOTO LIVE
+ * 2. ENDPOINT ISOLATO PER RICEVERE ED ELABORARE IL VIDEO REGISTRATO LIVE
+ */
+app.post('/api/elabora-video-live', upload.single('video_utente'), async (req, res) => {
+    const codice = req.query.codice; // Passiamo il codice nei parametri URL per non toccare il body
+    
+    if (!req.file) {
+        console.log("[SERVER] File video live mancante nella richiesta");
+        return res.status(400).send("File mancante");
+    }
+
+    console.log(`[SERVER] Ricevuto video live di ${req.file.size} bytes per codice: ${codice}`);
+
+    const videoOriginale = req.file.path; // Il file .mov o .mp4 temporaneo salvato da multer
+    const qrImmagineTemporanea = path.join('/tmp', `qr_live_${codice}.png`);
+    const videoOutputFinale = path.join('/tmp', `storia_live_${codice}.mp4`);
+
+    try {
+        const linkFollower = `${req.protocol}://${req.get('host')}/riscatta?codice=${codice}`;
+        await QRCode.toFile(qrImmagineTemporanea, linkFollower, { width: 110, margin: 1 });
+
+        ffmpeg(videoOriginale)
+            .input(qrImmagineTemporanea)
+            .complexFilter(['[0:v][1:v] overlay=(W/2)+160:60'])
+            .videoCodec('libx264')
+            .outputOptions(['-pix_fmt yuv420p', '-preset ultrafast', '-tune fastdecode', '-map_metadata -1'])
+            .on('end', () => {
+                // Rimuovi input temporanei
+                if (fs.existsSync(qrImmagineTemporanea)) fs.unlinkSync(qrImmagineTemporanea);
+                if (fs.existsSync(videoOriginale)) fs.unlinkSync(videoOriginale);
+                
+                // Invia il file elaborato al browser
+                res.download(videoOutputFinale, `storia_${codice}.mp4`, (err) => {
+                    if (fs.existsSync(videoOutputFinale)) fs.unlinkSync(videoOutputFinale);
+                });
+            })
+            .on('error', (err) => {
+                console.error('[FFMPEG LIVE ERROR]:', err);
+                if (fs.existsSync(qrImmagineTemporanea)) fs.unlinkSync(qrImmagineTemporanea);
+                if (fs.existsSync(videoOriginale)) fs.unlinkSync(videoOriginale);
+                if (fs.existsSync(videoOutputFinale)) fs.unlinkSync(videoOutputFinale);
+                res.status(500).send("Errore elaborazione video live");
+            })
+            .save(videoOutputFinale);
+
+    } catch (error) {
+        if (fs.existsSync(videoOriginale)) fs.unlinkSync(videoOriginale);
+        res.status(500).send("Errore strutturale");
+    }
+});
+
+/**
+ * 3. ENDPOINT INIZIALIZZAZIONE SESSIONE PER FOTO E VIDEO LIVE
  */
 app.post('/api/inizia-sessione', (req, res) => {
     const { codice, tavolo, formato } = req.body;
@@ -111,7 +131,7 @@ app.post('/api/inizia-sessione', (req, res) => {
 });
 
 /**
- * 3. API INTERROGAZIONE DATI CASSA
+ * 4. API VERIFICA CASSA
  */
 app.get('/api/verifica-cassa/:codice', (req, res) => {
     const codice = req.params.codice;
@@ -124,7 +144,7 @@ app.get('/api/verifica-cassa/:codice', (req, res) => {
 });
 
 /**
- * 4. WEBHOOK INSTAGRAM (Simulazione)
+ * 5. WEBHOOK INSTAGRAM SIMULATO
  */
 app.post('/webhook/instagram', (req, res) => {
     const { codice_demo } = req.body;
@@ -141,4 +161,4 @@ app.get('/', (req, res) => {
 });
 
 const PORT = process.env.PORT || 3000;
-app.listen(PORT, () => console.log(`Server Buonissimo attivo sulla porta ${PORT}`));
+app.listen(PORT, () => console.log(`Server attivo sulla porta ${PORT}`));
