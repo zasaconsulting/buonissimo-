@@ -21,7 +21,7 @@ app.use('/assets', express.static(path.join(__dirname, 'assets')));
 let sessioniTavoli = {}; 
 
 /**
- * 1. ENDPOINT GENERAZIONE VIDEO PRO CON OVERLAY QR2 (Risoluzione Verticale 9:16 Nativa)
+ * 1. ENDPOINT GENERAZIONE VIDEO PRO CON OVERLAY QR2 (Risoluzione Proporzionale Nativa Senza Distorsione)
  */
 app.post('/api/genera-video-tavolo', async (req, res) => {
     const { codice, tavolo } = req.body;
@@ -48,7 +48,7 @@ app.post('/api/genera-video-tavolo', async (req, res) => {
             margin: 1
         });
 
-        // Avviamo la compilazione con FFmpeg forzando i metadati nativi in verticale 9:16 per Instagram
+        // Eseguiamo il montaggio rimuovendo i filtri di aspect ratio che stiravano l'immagine
         ffmpeg(videoOriginale)
             .input(qrImmagineTemporanea)
             .complexFilter([
@@ -60,12 +60,11 @@ app.post('/api/genera-video-tavolo', async (req, res) => {
                 '-pix_fmt yuv420p',         // Massima compatibilità nativa con Safari e iOS
                 '-preset ultrafast',        // Evita Out of Memory sul piano Free di Render
                 '-tune fastdecode',
-                '-aspect 9:16',             // Forza il rapporto d'aspetto nativo verticale per le Storie
-                '-metadata:s:v rotate=0'    // Blocca la rotazione errata causata dai player di Chrome/Instagram
+                '-map_metadata -1'          // Elimina TUTTI i metadati corrotti o di rotazione del file sorgente
             ])
             .on('end', () => {
                 if (fs.existsSync(qrImmagineTemporanea)) fs.unlinkSync(qrImmagineTemporanea);
-                console.log(`[FFMPEG SUCCESS] Video geometrico verticale 9:16 generato per codice: ${codice}`);
+                console.log(`[FFMPEG SUCCESS] Video proporzionale nativo generato per codice: ${codice}`);
                 
                 res.setHeader('Content-Type', 'video/mp4');
                 res.setHeader('Content-Disposition', `attachment; filename=storia_${codice}.mp4`);
