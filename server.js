@@ -14,7 +14,7 @@ ffmpeg.setFfmpegPath(ffmpegInstaller.path);
 
 const app = express();
 app.use(cors());
-app.use(express.json()); // Gestisce solo i JSON puliti
+app.use(express.json()); 
 
 app.use(express.static(__dirname));
 app.use('/assets', express.static(path.join(__dirname, 'assets')));
@@ -44,7 +44,8 @@ app.post('/api/genera-video-tavolo', async (req, res) => {
 
         ffmpeg(videoOriginale)
             .input(qrImmagineTemporanea)
-            .complexFilter(['[0:v][1:v] overlay=(W/2)+160:60'])
+            // W-w-80 posiziona il QR calcolando dinamicamente il bordo destro effettivo dell'inquadratura
+            .complexFilter(['[0:v][1:v] overlay=W-w-80:60'])
             .videoCodec('libx264')
             .outputOptions(['-pix_fmt yuv420p', '-preset ultrafast', '-tune fastdecode', '-map_metadata -1'])
             .on('end', () => {
@@ -69,7 +70,7 @@ app.post('/api/genera-video-tavolo', async (req, res) => {
  * 2. ENDPOINT ISOLATO PER RICEVERE ED ELABORARE IL VIDEO REGISTRATO LIVE
  */
 app.post('/api/elabora-video-live', upload.single('video_utente'), async (req, res) => {
-    const codice = req.query.codice; // Passiamo il codice nei parametri URL per non toccare il body
+    const codice = req.query.codice; 
     
     if (!req.file) {
         console.log("[SERVER] File video live mancante nella richiesta");
@@ -78,7 +79,7 @@ app.post('/api/elabora-video-live', upload.single('video_utente'), async (req, r
 
     console.log(`[SERVER] Ricevuto video live di ${req.file.size} bytes per codice: ${codice}`);
 
-    const videoOriginale = req.file.path; // Il file .mov o .mp4 temporaneo salvato da multer
+    const videoOriginale = req.file.path; 
     const qrImmagineTemporanea = path.join('/tmp', `qr_live_${codice}.png`);
     const videoOutputFinale = path.join('/tmp', `storia_live_${codice}.mp4`);
 
@@ -88,15 +89,14 @@ app.post('/api/elabora-video-live', upload.single('video_utente'), async (req, r
 
         ffmpeg(videoOriginale)
             .input(qrImmagineTemporanea)
-            .complexFilter(['[0:v][1:v] overlay=(W/2)+160:60'])
+            // Usiamo la stessa formula logica: si adatta istantaneamente sia ai video 9:16 nativi della camera che a quelli con bande nere
+            .complexFilter(['[0:v][1:v] overlay=W-w-80:60'])
             .videoCodec('libx264')
             .outputOptions(['-pix_fmt yuv420p', '-preset ultrafast', '-tune fastdecode', '-map_metadata -1'])
             .on('end', () => {
-                // Rimuovi input temporanei
                 if (fs.existsSync(qrImmagineTemporanea)) fs.unlinkSync(qrImmagineTemporanea);
                 if (fs.existsSync(videoOriginale)) fs.unlinkSync(videoOriginale);
                 
-                // Invia il file elaborato al browser
                 res.download(videoOutputFinale, `storia_${codice}.mp4`, (err) => {
                     if (fs.existsSync(videoOutputFinale)) fs.unlinkSync(videoOutputFinale);
                 });
@@ -139,7 +139,7 @@ app.get('/api/verifica-cassa/:codice', (req, res) => {
     if (dati) {
         res.json({ trovato: true, ...dati });
     } else {
-        res.json({ trovato: false, messaggio: "Codice inesistente." });
+        res.json({ trovato: false, messaging: "Codice inesistente." });
     }
 });
 
